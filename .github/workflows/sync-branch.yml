@@ -1,8 +1,8 @@
-name: Sync Fork from Upstream
+name: Sync Core from Upstream
 
 on:
   schedule:
-    - cron: '0 */6 * * *'   # tiap 6 jam
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -12,6 +12,8 @@ permissions:
 env:
   UPSTREAM_REPO: https://github.com/nikkinikki-org/OpenWrt-nikki.git
   UPSTREAM_BRANCH: main
+  CORE_PATHS: mihomo-alpha mihomo-meta
+  CORE_BRANCHES: dependabot/mihomo-alpha dependabot/mihomo-meta
   BUILD_WORKFLOW: build.yml
 
 jobs:
@@ -23,7 +25,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Sync from upstream
+      - name: Sync core from upstream
         id: sync
         run: |
           git config user.name "github-actions[bot]"
@@ -31,16 +33,28 @@ jobs:
 
           git remote add upstream "$UPSTREAM_REPO"
           git fetch upstream "$UPSTREAM_BRANCH"
+          changed=false
 
-          if git merge-base --is-ancestor "upstream/$UPSTREAM_BRANCH" HEAD; then
-            echo "Already up to date"
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          # 1) main: timpa folder core saja (file yg dihapus upstream ikut kehapus)
+          git rm -rq --ignore-unmatch -- $CORE_PATHS
+          git checkout "upstream/$UPSTREAM_BRANCH" -- $CORE_PATHS
+          if ! git diff --cached --quiet; then
+            git commit -m "sync core from upstream@$(git rev-parse --short "upstream/$UPSTREAM_BRANCH")"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            changed=true
           fi
 
-          git merge "upstream/$UPSTREAM_BRANCH" --no-edit
-          git push origin "HEAD:${GITHUB_REF_NAME}"
-          echo "changed=true" >> "$GITHUB_OUTPUT"
+          # 2) dependabot branches: samain persis dgn upstream (discard commit lokal)
+          for b in $CORE_BRANCHES; do
+            if git ls-remote --exit-code --heads upstream "$b" >/dev/null 2>&1; then
+              git fetch upstream "$b"
+              git push origin "FETCH_HEAD:refs/heads/$b" --force
+            else
+              echo "skip $b (nggak ada di upstream)"
+            fi
+          done
+
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
       - name: Trigger build
         if: steps.sync.outputs.changed == 'true'
